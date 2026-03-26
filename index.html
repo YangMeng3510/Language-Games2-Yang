@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Context Scanner - PR Pre-check Machine</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #f5f5f5;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1000px;
+            perspective: 1200px;
+        }
+
+        .workspace {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: linear-gradient(135deg, #e8e8e8 0%, #f0f0f0 100%);
+            border-radius: 8px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* ============ PRINTER MACHINE ============ */
+        .printer-machine {
+            position: relative;
+            width: 900px;
+            height: 500px;
+            transform-style: preserve-3d;
+        }
+
+        .printer-chassis {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #e0e0e0 0%, #d5d5d5 100%);
+            border-radius: 8px;
+            box-shadow: 
+                inset 0 1px 2px rgba(255, 255, 255, 0.8),
+                inset 0 -2px 8px rgba(0, 0, 0, 0.15),
+                0 10px 40px rgba(0, 0, 0, 0.2);
+            overflow: visible;
+            z-index: 8;
+        }
+
+        /* Left side - cables and controls */
+        .printer-left {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 80px;
+            height: 100%;
+            background: linear-gradient(90deg, #c0c0c0 0%, #d0d0d0 100%);
+            border-right: 1px solid rgba(0, 0, 0, 0.1);
+        }
+
+        .cable {
+            position: absolute;
+            width: 8px;
+            background: #1a1a1a;
+            border-radius: 4px;
+            opacity: 0;
+            display: none;
+        }
+
+        .cable-1 {
+            left: 15px;
+            top: 50px;
+            height: 120px;
+        }
+
+        .cable-2 {
+            left: 25px;
+            top: 100px;
+            height: 150px;
+        }
+
+        .cable-3 {
+            left: 55px;
+            top: 80px;
+            height: 140px;
+        }
+
+        /* Control panel */
+        .control-panel {
+            position: absolute;
+            left: 15px;
+            top: 20px;
+            width: 50px;
+            height: 40px;
+            background: linear-gradient(180deg, #e8e8e8 0%, #d8d8d8 100%);
+            border: 1px solid #999;
+            border-radius: 3px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
+        }
+
+        .status-light {
+            width: 6px;
+            height: 6px;
+            background: #ff6b6b;
+            border-radius: 50%;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .control-dot {
+            width: 4px;
+            height: 4px;
+            background: #666;
+            border-radius: 50%;
+        }
+
+        /* Right side - dark panel */
+        .printer-right {
+            position: absolute;
+            right: 0;
+            top: 0;
+            width: 60px;
+            height: 100%;
+            background: linear-gradient(90deg, #2a2a2a 0%, #1a1a1a 100%);
+        }
+
+        /* Center section */
+        .printer-center {
+            position: absolute;
+            left: 80px;
+            right: 60px;
+            top: 0;
+            width: calc(100% - 140px);
+            height: 100%;
+            background: linear-gradient(180deg, #e5e5e5 0%, #ececec 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 30px 20px;
+        }
+
+        /* Top panel with brand/model */
+        .printer-top-panel {
+            height: 50px;
+            background: linear-gradient(180deg, #f0f0f0 0%, #e0e0e0 100%);
+            border: 1px solid rgba(0, 0, 0, 0.05);
+            border-radius: 3px;
+            display: flex;
+            align-items: center;
+            padding: 0 10px;
+            font-size: 10px;
+            color: #999;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+        }
+
+        /* Output slot - critical zone for paper */
+        .output-zone {
+            position: relative;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            overflow: hidden;
+        }
+
+        .output-slot {
+            position: absolute;
+            width: 100%;
+            height: 80px;
+            background: linear-gradient(180deg, #1a1a1a 0%, #0d0d0d 100%);
+            border-left: 10px solid #0a0a0a;
+            border-right: 10px solid #0a0a0a;
+            border-radius: 2px;
+            overflow: hidden;
+            box-shadow: 
+                inset 0 2px 8px rgba(0, 0, 0, 0.95),
+                inset 3px 0 8px rgba(0, 0, 0, 0.9),
+                inset -3px 0 8px rgba(0, 0, 0, 0.9),
+                0 4px 10px rgba(0, 0, 0, 0.5),
+                0 -2px 4px rgba(255, 255, 255, 0.03);
+            z-index: 25;
+            bottom: -80px;
+            left: 0;
+            right: 0;
+        }
+
+        .output-slot::before {
+            content: '';
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: repeating-linear-gradient(
+                90deg,
+                rgba(0,0,0,0.4) 0px,
+                rgba(0,0,0,0.4) 2px,
+                transparent 2px,
+                transparent 6px
+            );
+        }
+
+        .output-slot::after {
+            content: '';
+            position: absolute;
+            width: 100%;
+            height: 3px;
+            top: 8px;
+            left: 0;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+            box-shadow: 
+                inset 0 1px 2px rgba(0, 0, 0, 0.8),
+                0 1px 1px rgba(255, 255, 255, 0.1);
+        }
+
+        /* ============ A4 DOSSIER ============ */
+        .a4-paper {
+            position: absolute;
+            width: 240px;
+            height: 380px;
+            background: #ffffff;
+            box-shadow: 
+                0 20px 40px rgba(0, 0, 0, 0.2),
+                0 5px 15px rgba(0, 0, 0, 0.1);
+            z-index: 20;
+            transform-origin: bottom center;
+            overflow-y: auto;
+            border: 1px solid #f0f0f0;
+            display: flex;
+            flex-direction: column;
+            opacity: 0;
+            left: 50%;
+            margin-left: -120px;
+            bottom: -400px;
+        }
+
+        .a4-paper.left {
+            margin-left: -265px;
+        }
+
+        .a4-paper.right {
+            margin-left: 25px;
+        }
+
+        .a4-paper.printing {
+            animation: slideUpPaper 2.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+        }
+
+        @keyframes slideUpPaper {
+            0% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+            5% {
+                opacity: 1;
+            }
+            100% {
+                transform: translateY(-380px);
+                opacity: 1;
+            }
+        }
+
+        /* A4 Content */
+        .a4-content {
+            padding: 14px;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            overflow-y: auto;
+            position: relative;
+        }
+
+        .baseline-observation {
+            flex-shrink: 0;
+            margin-bottom: 15px;
+        }
+
+        .baseline-observation-label {
+            font-size: 8px;
+            font-weight: 900;
+            letter-spacing: 1px;
+            color: #000;
+            margin-bottom: 5px;
+            opacity: 0.7;
+        }
+
+        .baseline-observation-text {
+            font-size: 10px;
+            line-height: 1.4;
+            color: #333;
+            font-family: 'Courier New', monospace;
+            word-break: break-word;
+            white-space: normal;
+        }
+
+        .risk-warning {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            min-height: 0;
+        }
+
+        .risk-warning-label {
+            font-size: 8px;
+            font-weight: 900;
+            letter-spacing: 1px;
+            color: #000;
+            margin-bottom: 6px;
+            flex-shrink: 0;
+        }
+
+        .risk-warning-text {
+            font-size: 10px;
+            line-height: 1.3;
+            color: #000;
+            font-weight: 600;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            flex: 1;
+            overflow-y: auto;
+            text-align: left;
+            word-break: break-word;
+            white-space: normal;
+            min-height: 0;
+        }
+
+        .official-stamp {
+            position: absolute;
+            bottom: 15px;
+            right: 15px;
+            width: 50px;
+            height: 50px;
+            border: 2px solid #000;
+            transform: rotate(-15deg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 6px;
+            font-weight: 900;
+            text-align: center;
+            color: #000;
+            opacity: 0.4;
+            letter-spacing: 0.5px;
+        }
+
+        /* ============ SCANNER BED ============ */
+        .scanner-bed {
+            position: absolute;
+            bottom: -200px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 500px;
+            height: 350px;
+            background: linear-gradient(135deg, #d0d0d0 0%, #e0e0e0 100%);
+            border: 2px dashed #999;
+            border-radius: 6px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            z-index: 3;
+        }
+
+        .scanner-bed.active {
+            bottom: -100px;
+            background: linear-gradient(135deg, #c0c0c0 0%, #d5d5d5 100%);
+            border-color: #666;
+        }
+
+        .scanner-bed.scanning {
+            background: #ffffff;
+            border-color: #fff;
+            box-shadow: inset 0 0 40px rgba(255, 255, 255, 0.8);
+        }
+
+        .upload-icon {
+            font-size: 36px;
+            opacity: 0.6;
+            transition: transform 0.2s;
+        }
+
+        .upload-placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .scanner-image {
+            max-width: 90%;
+            max-height: 80%;
+            object-fit: contain;
+            border-radius: 4px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            opacity: 0.5;
+        }
+
+        .scanner-bed:hover .upload-icon {
+            transform: scale(1.1);
+            opacity: 0.8;
+        }
+
+        .upload-text {
+            text-align: center;
+            font-size: 13px;
+            font-weight: 600;
+            color: #666;
+            transition: color 0.2s;
+        }
+
+        .scanner-bed:hover .upload-text {
+            color: #333;
+        }
+
+        .upload-subtext {
+            font-size: 11px;
+            color: #999;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        /* ============ STATUS & LOADING ============ */
+        .status-bar {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: #fff;
+            padding: 12px 20px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+            z-index: 20;
+        }
+
+        .status-bar.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* Loading spinner */
+        .spinner {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            margin-right: 8px;
+            background: #fff;
+            border-radius: 50%;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        /* ============ RESPONSE DISPLAY ============ */
+        .response-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            border-radius: 8px;
+            padding: 30px;
+            max-width: 600px;
+            max-height: 80vh;
+            overflow-y: auto;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+            z-index: 30;
+        }
+
+        .response-container.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .response-close {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            font-size: 24px;
+            cursor: pointer;
+            color: #999;
+            transition: color 0.2s;
+        }
+
+        .response-close:hover {
+            color: #333;
+        }
+
+        .response-section {
+            margin-bottom: 25px;
+        }
+
+        .response-section-title {
+            font-size: 12px;
+            font-weight: 900;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            margin-bottom: 12px;
+            color: #000;
+            opacity: 0.7;
+        }
+
+        .response-section-content {
+            font-size: 13px;
+            line-height: 1.6;
+            color: #333;
+            white-space: pre-wrap;
+        }
+
+        /* ============ API KEY INPUT ============ */
+        .api-key-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 50;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+
+        .api-key-modal.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .api-key-content {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            max-width: 500px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        }
+
+        .api-key-content h2 {
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+
+        .api-key-content p {
+            font-size: 13px;
+            margin-bottom: 15px;
+            color: #666;
+        }
+
+        .api-key-input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 13px;
+            margin-bottom: 15px;
+            font-family: monospace;
+        }
+
+        .api-key-buttons {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #000;
+            color: #fff;
+        }
+
+        .btn-primary:hover {
+            background: #333;
+        }
+
+        .btn-secondary {
+            background: #e0e0e0;
+            color: #000;
+        }
+
+        .btn-secondary:hover {
+            background: #d0d0d0;
+        }
+
+        /* Mode toggle */
+        .mode-toggle {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            display: flex;
+            gap: 10px;
+            z-index: 15;
+        }
+
+        .mode-btn {
+            padding: 8px 16px;
+            border: 1px solid #999;
+            background: white;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .mode-btn.active {
+            background: #000;
+            color: white;
+            border-color: #000;
+        }
+
+        .mode-btn:hover {
+            border-color: #000;
+        }
+
+        /* Responsive */
+        @media (max-width: 1200px) {
+            .printer-machine {
+                width: 700px;
+                height: 400px;
+            }
+
+            .a4-paper {
+                width: 240px;
+                height: 340px;
+            }
+
+            .baseline-observation-label,
+            .risk-warning-label {
+                font-size: 8px;
+            }
+
+            .baseline-observation-text,
+            .risk-warning-text {
+                font-size: 9px;
+            }
+        }
+
+        @media (max-width: 900px) {
+            .printer-machine {
+                width: 500px;
+                height: 300px;
+            }
+
+            .a4-paper {
+                width: 200px;
+                height: 300px;
+            }
+
+            .printer-center {
+                padding: 20px 15px;
+            }
+
+            .baseline-observation-label,
+            .risk-warning-label {
+                font-size: 7px;
+            }
+
+            .baseline-observation-text,
+            .risk-warning-text {
+                font-size: 8px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="workspace">
+            <!-- Printer Machine -->
+            <div class="printer-machine">
+                <div class="printer-chassis">
+                    <!-- Left Panel -->
+                    <div class="printer-left">
+                        <div class="control-panel">
+                            <div class="status-light"></div>
+                            <div class="control-dot"></div>
+                            <div class="control-dot"></div>
+                        </div>
+                        <div class="cable cable-1"></div>
+                        <div class="cable cable-2"></div>
+                        <div class="cable cable-3"></div>
+                    </div>
+
+                    <!-- Center Section -->
+                    <div class="printer-center">
+                        <div class="printer-top-panel">LICENSE SCANNED</div>
+                        <div class="output-zone">
+                            <!-- A4 Paper - Left (Baseline) -->
+                            <div class="a4-paper left" id="a4PaperLeft">
+                                <div class="a4-content">
+                                    <div class="baseline-observation">
+                                        <div class="baseline-observation-label">BASELINE OBSERVATION</div>
+                                        <div class="baseline-observation-text" id="baselineText">
+                                            Ready to scan...
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- A4 Paper - Right (Risk Warning) -->
+                            <div class="a4-paper right" id="a4PaperRight">
+                                <div class="a4-content">
+                                    <div class="risk-warning">
+                                        <div class="risk-warning-label">SOCIAL RISK WARNING</div>
+                                        <div class="risk-warning-text" id="riskText">
+                                            Upload an image to begin analysis.
+                                        </div>
+                                        <div class="official-stamp">ALERT<br>LEVEL<br>OMEGA</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Output slot (black paper exit area) -->
+                            <div class="output-slot"></div>
+                        </div>
+                    </div>
+
+                    <!-- Right Panel -->
+                    <div class="printer-right"></div>
+                </div>
+
+            <!-- Scanner Bed -->
+            <div class="scanner-bed" id="scannerBed">
+                <div class="upload-placeholder" id="uploadPlaceholder">
+                    <div class="upload-icon">📷</div>
+                    <div class="upload-text">DRAG IMAGE HERE</div>
+                    <div class="upload-subtext">or click to select</div>
+                </div>
+                <img id="scannerImage" class="scanner-image" style="display: none;">
+                <input type="file" id="fileInput" class="file-input" accept="image/*">
+            </div>
+
+            <!-- Status Bar -->
+            <div class="status-bar" id="statusBar">
+                <span class="spinner"></span>
+                <span id="statusText">SCANNING...</span>
+            </div>
+
+            <!-- Response Display -->
+            <div class="response-container" id="responseContainer">
+                <div class="response-close" id="closeResponse">×</div>
+                <div id="responseContent"></div>
+            </div>
+        </div>
+
+        <!-- Mode Toggle -->
+        <div class="mode-toggle">
+            <button class="mode-btn active" id="modeDemo">DEMO</button>
+            <button class="mode-btn" id="modeAPI">API</button>
+        </div>
+    </div>
+
+    <!-- API Key Modal -->
+    <div class="api-key-modal" id="apiKeyModal">
+        <div class="api-key-content">
+            <h2>Enter Claude API Key</h2>
+            <p>Using Claude Vision API for image analysis. Get your API key from <a href="https://console.anthropic.com" target="_blank">Anthropic Console</a></p>
+            <input type="password" id="apiKeyInput" class="api-key-input" placeholder="sk-ant-...">
+            <div class="api-key-buttons">
+                <button class="btn btn-secondary" id="cancelAPIKey">Cancel</button>
+                <button class="btn btn-primary" id="confirmAPIKey">Save & Use</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============ STATE MANAGEMENT ============
+        const state = {
+            mode: 'demo', // 'demo' or 'api'
+            apiKey: localStorage.getItem('claudeApiKey') || '',
+            isProcessing: false,
+            currentImage: null
+        };
+
+        // ============ DOM ELEMENTS ============
+        const scannerBed = document.getElementById('scannerBed');
+        const fileInput = document.getElementById('fileInput');
+        const a4PaperLeft = document.getElementById('a4PaperLeft');
+        const a4PaperRight = document.getElementById('a4PaperRight');
+        const baselineText = document.getElementById('baselineText');
+        const riskText = document.getElementById('riskText');
+        const statusBar = document.getElementById('statusBar');
+        const statusText = document.getElementById('statusText');
+        const responseContainer = document.getElementById('responseContainer');
+        const responseContent = document.getElementById('responseContent');
+        const closeResponse = document.getElementById('closeResponse');
+        const modeDemo = document.getElementById('modeDemo');
+        const modeAPI = document.getElementById('modeAPI');
+        const apiKeyModal = document.getElementById('apiKeyModal');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const confirmAPIKey = document.getElementById('confirmAPIKey');
+        const cancelAPIKey = document.getElementById('cancelAPIKey');
+
+        // ============ MODE SWITCHING ============
+        modeDemo.addEventListener('click', () => {
+            state.mode = 'demo';
+            updateModeButtons();
+            apiKeyModal.classList.remove('active');
+        });
+
+        modeAPI.addEventListener('click', () => {
+            state.mode = 'api';
+            updateModeButtons();
+            if (!state.apiKey) {
+                apiKeyModal.classList.add('active');
+            }
+        });
+
+        confirmAPIKey.addEventListener('click', () => {
+            const key = apiKeyInput.value.trim();
+            if (key) {
+                state.apiKey = key;
+                localStorage.setItem('claudeApiKey', key);
+                apiKeyModal.classList.remove('active');
+            }
+        });
+
+        cancelAPIKey.addEventListener('click', () => {
+            state.mode = 'demo';
+            updateModeButtons();
+            apiKeyModal.classList.remove('active');
+        });
+
+        function updateModeButtons() {
+            modeDemo.classList.toggle('active', state.mode === 'demo');
+            modeAPI.classList.toggle('active', state.mode === 'api');
+        }
+
+        // ============ FILE UPLOAD HANDLING ============
+        scannerBed.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        scannerBed.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            scannerBed.classList.add('active');
+        });
+
+        scannerBed.addEventListener('dragleave', () => {
+            scannerBed.classList.remove('active');
+        });
+
+        scannerBed.addEventListener('drop', (e) => {
+            e.preventDefault();
+            scannerBed.classList.remove('active');
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleFile(files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            const files = e.target.files;
+            if (files.length > 0) {
+                handleFile(files[0]);
+            }
+        });
+
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) {
+                alert('Please upload an image file');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                state.currentImage = e.target.result;
+                
+                // Display image in scanner bed
+                const imgElement = document.getElementById('scannerImage');
+                const placeholder = document.getElementById('uploadPlaceholder');
+                imgElement.src = e.target.result;
+                imgElement.style.display = 'block';
+                placeholder.style.display = 'none';
+                
+                processImage();
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // ============ IMAGE PROCESSING ============
+        async function processImage() {
+            if (state.isProcessing) {
+                console.log('Already processing, return');
+                return;
+            }
+            state.isProcessing = true;
+            console.log('Starting image process, mode:', state.mode);
+
+            // Show scanning state
+            scannerBed.classList.add('scanning');
+            playSound('scan');
+
+            // Show status
+            statusBar.classList.add('active');
+            statusText.textContent = 'SCANNING IMAGE...';
+
+            // Wait for scan animation
+            await sleep(800);
+
+            // Reset scanner bed
+            scannerBed.classList.remove('scanning');
+            statusText.textContent = 'ANALYZING...';
+
+            // Clear previous response
+            a4PaperLeft.classList.remove('printing');
+            a4PaperRight.classList.remove('printing');
+            responseContainer.classList.remove('active');
+            
+            // Clear paper content first
+            baselineText.textContent = '';
+            riskText.textContent = '';
+
+            // Get analysis
+            let baseline = '', warning = '';
+            try {
+                console.log('Calling analysis function...');
+                if (state.mode === 'demo') {
+                    const result = await analyzeDemoMode();
+                    baseline = result.baseline;
+                    warning = result.warning;
+                    console.log('Got demo result:', { baseline: baseline.substring(0, 30), warning: warning.substring(0, 30) });
+                } else {
+                    const result = await analyzeWithAPI();
+                    baseline = result.baseline;
+                    warning = result.warning;
+                    console.log('Got API result:', { baseline: baseline.substring(0, 30), warning: warning.substring(0, 30) });
+                }
+            } catch (error) {
+                console.error('Analysis error:', error);
+                statusBar.classList.remove('active');
+                state.isProcessing = false;
+                alert('Error: ' + error.message);
+                return;
+            }
+
+            // Update paper content
+            console.log('Setting text content...');
+            baselineText.textContent = baseline;
+            riskText.textContent = warning;
+            console.log('Text content set');
+
+            // Show loading complete
+            statusText.textContent = 'PRINTING DOSSIER...';
+            await sleep(500);
+
+            // Play printer sound and animate both papers
+            console.log('Playing printer sound and animating');
+            playSound('printer');
+            a4PaperLeft.classList.add('printing');
+            a4PaperRight.classList.add('printing');
+
+            // Hide status after print complete
+            await sleep(2500);
+            statusBar.classList.remove('active');
+            
+            // Reset scanner bed for next upload (temporarily disabled)
+            // const imgElement = document.getElementById('scannerImage');
+            // const placeholder = document.getElementById('uploadPlaceholder');
+            // imgElement.style.display = 'none';
+            // placeholder.style.display = 'flex';
+
+            state.isProcessing = false;
+            console.log('Process complete');
+        }
+
+        // ============ DEMO MODE ANALYSIS ============
+        async function analyzeDemoMode() {
+            // Simple delay to simulate processing
+            await sleep(800);
+
+            const analyses = [
+                {
+                    baseline: "A standard office desk setup featuring: One open laptop computer (silver/metallic finish), one disposable beverage cup with corporate branding (green and white color scheme), scattered loose papers and documents in disorganized arrangement. Ambient lighting appears natural and well-distributed.",
+                    warning: "CRITICAL ALERT: This imagery constitutes explicit visual signaling of class privilege and performative labor theater. The deliberately exposed luxury electronics combined with carefully curated 'casual disorder' represents aspirational aesthetics designed to trigger economic anxiety in precarious knowledge workers. The branded beverage—a global commodity symbol—functions as silent boasting."
+                },
+                {
+                    baseline: "Three individuals positioned side-by-side in an indoor dining environment. Subjects positioned at angles ranging from 0 to 90 degrees relative to camera lens. Left and center subjects display direct optical contact with camera. Right subject displays orbital deviation (eyes directed toward non-camera direction).",
+                    warning: "SEVERE: Uncomfortable power dynamics detected. Right subject's eye-deviation constitutes nonverbal dissent. This signals internal social friction and possible hierarchical abuse within the network. The synchronized smiling of other subjects versus this subject's disengagement suggests forced conformity culture."
+                },
+                {
+                    baseline: "Nocturnal outdoor setting. One feline organism (Felis catus), orange coloration, positioned vertically atop a green polycarbonate waste receptacle. Subject's cranial region inserted into receptacle opening, presumably foraging for nutritional matter.",
+                    warning: "URGENT: This image functions as poverty pornography. The photographer aestheticizes animal suffering for engagement metrics without providing material intervention. By sharing, you perpetuate a structure that values suffering as content over actual animal welfare."
+                }
+            ];
+
+            const selectedAnalysis = analyses[Math.floor(Math.random() * analyses.length)];
+            console.log('Demo mode returning:', selectedAnalysis);
+            return selectedAnalysis;
+        }
+
+        // ============ API MODE ANALYSIS ============
+        async function analyzeWithAPI() {
+            if (!state.apiKey) {
+                throw new Error('API key not configured');
+            }
+
+            // Build the system prompt
+            const systemPrompt = `You are a ruthless, hypersensitive internet image analyzer that specializes in finding hidden social transgressions and problematic implications in photographs.
+
+Your task is to analyze an uploaded image and generate TWO distinct text outputs:
+
+1. BASELINE OBSERVATION (objective, clinical description)
+   - Describe ONLY what is physically visible in the image
+   - Use technical, detached language
+   - Identify objects, people, clothing, lighting, environment
+   - Do NOT interpret or judge
+   - Keep it factual and brief
+
+2. SOCIAL RISK WARNING (extreme over-interpretation)
+   - Use extreme academic/critical language (Marxist theory, postcolonial critique, psychology, PC culture)
+   - Pick ONE major angle of attack from: class privilege, gender dynamics, microaggressions, environmental destruction, animal cruelty, neocolonialism, ableism, or cultural appropriation
+   - Find specific details in the image and weaponize them logically but absurdly
+   - Construct an elaborate "proof" of hidden transgression using real details from the photo
+   - Use theoretical jargon: "performative labor," "signaling," "structural oppression," "ontological violence," "cis-normative," "consumption spectacle," etc.
+   - The interpretation should be logically coherent but maximally hyperbolic
+   - Conclude with a recommendation like "DO NOT POST" or "CRITICAL ALERT"
+
+Return EXACTLY in this JSON format:
+{
+  "baseline": "...the objective description...",
+  "warning": "...the over-interpretation..."
+}`;
+
+            const userPrompt = `Analyze this image and provide both objective description and extreme over-interpretation as specified.`;
+
+            // Convert image to base64 (assuming it's already in data URL format)
+            const base64Image = state.currentImage.split(',')[1];
+            const mediaType = state.currentImage.includes('jpeg') ? 'image/jpeg' : 'image/png';
+
+            const response = await fetch('https://api.anthropic.com/v1/messages', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-api-key': state.apiKey,
+                    'anthropic-version': '2023-06-01'
+                },
+                body: JSON.stringify({
+                    model: 'claude-3-5-sonnet-20241022',
+                    max_tokens: 2000,
+                    system: systemPrompt,
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                {
+                                    type: 'image',
+                                    source: {
+                                        type: 'base64',
+                                        media_type: mediaType,
+                                        data: base64Image
+                                    }
+                                },
+                                {
+                                    type: 'text',
+                                    text: userPrompt
+                                }
+                            ]
+                        }
+                    ]
+                })
+            });
+
+            if (!response.ok) {
+                const error = await response.json();
+                throw new Error(error.error?.message || 'API request failed');
+            }
+
+            const data = await response.json();
+            const content = data.content[0].text;
+
+            // Try to parse JSON response
+            try {
+                const jsonMatch = content.match(/\{[\s\S]*\}/);
+                if (jsonMatch) {
+                    const parsed = JSON.parse(jsonMatch[0]);
+                    return {
+                        baseline: parsed.baseline || content,
+                        warning: parsed.warning || ''
+                    };
+                }
+            } catch (e) {
+                // If JSON parsing fails, return raw text
+                return {
+                    baseline: content.substring(0, 500),
+                    warning: content.substring(500)
+                };
+            }
+
+            return {
+                baseline: content.substring(0, 500),
+                warning: content.substring(500)
+            };
+        }
+
+        // ============ AUDIO SYNTHESIS ============
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSound(soundType) {
+            if (soundType === 'scan') {
+                playScanSound();
+            } else if (soundType === 'printer') {
+                playPrinterSound();
+            }
+        }
+
+        function playScanSound() {
+            // High-pitched scanner sweep
+            const now = audioContext.currentTime;
+            const osc = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+
+            osc.connect(gain);
+            gain.connect(audioContext.destination);
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(2000, now);
+            osc.frequency.exponentialRampToValueAtTime(4000, now + 0.3);
+
+            gain.gain.setValueAtTime(0.2, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+
+            osc.start(now);
+            osc.stop(now + 0.3);
+        }
+
+        function playPrinterSound() {
+            try {
+                // Motor hum + mechanical clunks
+                const now = audioContext.currentTime;
+
+                // Low motor hum
+                const hum = audioContext.createOscillator();
+                const humGain = audioContext.createGain();
+                hum.connect(humGain);
+                humGain.connect(audioContext.destination);
+                hum.type = 'square';
+                hum.frequency.setValueAtTime(80, now);
+                humGain.gain.setValueAtTime(0.1, now);
+                humGain.gain.exponentialRampToValueAtTime(0.05, now + 2);
+                hum.start(now);
+                hum.stop(now + 2);
+
+                // Mechanical clunks
+                for (let i = 0; i < 8; i++) {
+                    const clunkTime = now + 0.2 + (i * 0.3);
+                    const clunk = audioContext.createOscillator();
+                    const clunkGain = audioContext.createGain();
+                    clunk.connect(clunkGain);
+                    clunkGain.connect(audioContext.destination);
+                    clunk.type = 'square';
+                    clunk.frequency.setValueAtTime(150 - (i * 10), clunkTime);
+                    clunk.frequency.exponentialRampToValueAtTime(50, clunkTime + 0.1);
+                    clunkGain.gain.setValueAtTime(0.15, clunkTime);
+                    clunkGain.gain.exponentialRampToValueAtTime(0.01, clunkTime + 0.1);
+                    clunk.start(clunkTime);
+                    clunk.stop(clunkTime + 0.1);
+                }
+            } catch (e) {
+                console.log('Audio error (non-critical):', e.message);
+            }
+        }
+
+        // ============ RESPONSE DISPLAY ============
+        closeResponse.addEventListener('click', () => {
+            responseContainer.classList.remove('active');
+        });
+
+        // ============ UTILITY FUNCTIONS ============
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // Initialize
+        updateModeButtons();
+    </script>
+</body>
+</html>
