@@ -338,7 +338,7 @@
 
         .risk-warning-text {
             font-size: 10px;
-            line-height: 1.3;
+            line-height: 1.4;
             color: #000;
             font-weight: 600;
             font-family: 'Helvetica Neue', Arial, sans-serif;
@@ -346,7 +346,7 @@
             overflow-y: auto;
             text-align: left;
             word-break: break-word;
-            white-space: normal;
+            white-space: pre-wrap;
             min-height: 0;
         }
 
@@ -584,6 +584,45 @@
             font-size: 18px;
         }
 
+        .api-tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .api-tab-btn {
+            padding: 10px 15px;
+            border: none;
+            background: none;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            color: #999;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+        }
+
+        .api-tab-btn.active {
+            color: #000;
+            border-bottom-color: #000;
+        }
+
+        .api-tab-panel {
+            display: none;
+        }
+
+        .api-tab-panel.active {
+            display: block;
+        }
+
+        .api-tab-panel small {
+            font-size: 11px;
+            color: #999;
+            display: block;
+            margin-top: 8px;
+        }
+
         .api-key-content p {
             font-size: 13px;
             margin-bottom: 15px;
@@ -598,6 +637,15 @@
             font-size: 13px;
             margin-bottom: 15px;
             font-family: monospace;
+        }
+
+        a {
+            color: #0066cc;
+            text-decoration: none;
+        }
+
+        a:hover {
+            text-decoration: underline;
         }
 
         .api-key-buttons {
@@ -665,6 +713,22 @@
             border-color: #000;
         }
 
+        .mode-btn.sanitize {
+            border-color: #2f6f4f;
+            color: #2f6f4f;
+        }
+
+        .mode-btn.sanitize.active {
+            background: #2f6f4f;
+            color: #fff;
+            border-color: #2f6f4f;
+        }
+
+        .mode-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
         /* Responsive */
         @media (max-width: 1200px) {
             .printer-machine {
@@ -714,8 +778,777 @@
             }
         }
     </style>
+    
+    <script>
+        // Initialize application
+        document.addEventListener('DOMContentLoaded', function() {
+            // Get all DOM elements
+            const visualSanitizeBtn = document.getElementById('visualSanitizeBtn');
+            const scannerBed = document.getElementById('scannerBed');
+            const fileInput = document.getElementById('fileInput');
+            const a4PaperLeft = document.getElementById('a4PaperLeft');
+            const a4PaperRight = document.getElementById('a4PaperRight');
+            const baselineText = document.getElementById('baselineText');
+            const riskText = document.getElementById('riskText');
+            const statusBar = document.getElementById('statusBar');
+            const statusText = document.getElementById('statusText');
+            const apiKeyModal = document.getElementById('apiKeyModal');
+            const confirmAPIKey = document.getElementById('confirmAPIKey');
+            const cancelAPIKey = document.getElementById('cancelAPIKey');
+            
+            // State
+            const state = {
+                geminiApiKey: localStorage.getItem('geminiApiKey') || '',
+                isProcessing: false,
+                currentImage: null,
+                lastRequestTime: 0,
+                latestBaseline: '',
+                latestWarning: '',
+                latestAnnotations: [],
+                hasCompletedAnalysis: false,
+                cachedImageEditModel: ''
+            };
+            
+            // Helper functions
+            function sleep(ms) {
+                return new Promise(resolve => setTimeout(resolve, ms));
+            }
+
+            function ensureGeminiApiKey() {
+                if (state.geminiApiKey) return true;
+                const inputKey = window.prompt('Enter your Gemini API key (saved locally in this browser):', '');
+                if (!inputKey) return false;
+                state.geminiApiKey = inputKey.trim();
+                if (state.geminiApiKey) {
+                    localStorage.setItem('geminiApiKey', state.geminiApiKey);
+                    return true;
+                }
+                return false;
+            }
+
+            function unescapeJsonLikeText(text) {
+                if (!text) return '';
+                return String(text)
+                    .replace(/\\n/g, '\n')
+                    .replace(/\\t/g, '    ')
+                    .replace(/\\"/g, '"')
+                    .replace(/\\r/g, '')
+                    .trim();
+            }
+
+            function stripSectionHeader(text, headerRegex) {
+                if (!text) return '';
+                return text
+                    .replace(headerRegex, '')
+                    .replace(/^\s*\\?["']?baseline\\?["']?\s*:\s*/i, '')
+                    .replace(/^\s*\\?["']?warning\\?["']?\s*:\s*/i, '')
+                    .replace(/^\s*\{+\s*/g, '')
+                    .replace(/\s*\}+\s*$/g, '')
+                    .trim();
+            }
+
+            function extractQuotedFieldValue(text, fieldName) {
+                if (!text) return '';
+                const keyRegex = new RegExp(`"${fieldName}"\\s*:\\s*"`, 'i');
+                const keyMatch = text.match(keyRegex);
+                if (!keyMatch || keyMatch.index === undefined) return '';
+
+                let index = keyMatch.index + keyMatch[0].length;
+                let value = '';
+                let isEscaped = false;
+
+                while (index < text.length) {
+                    const char = text[index];
+                    if (isEscaped) {
+                        value += char;
+                        isEscaped = false;
+                    } else if (char === '\\') {
+                        isEscaped = true;
+                    } else if (char === '"') {
+                        break;
+                    } else {
+                        value += char;
+                    }
+                    index += 1;
+                }
+
+                return unescapeJsonLikeText(value);
+            }
+
+            function buildFallbackAnnotations(baseline, warning) {
+                const combined = `${baseline || ''} ${warning || ''}`.toLowerCase();
+
+                if (/(three|3)\s+(subjects?|people|men|persons?)/.test(combined) || /left subject|right subject|center subject|central subject/.test(combined)) {
+                    const annotations = [
+                        { x: 2, y: 10, width: 28, height: 65, label: 'LEFT SUBJECT' },
+                        { x: 30, y: 22, width: 34, height: 70, label: 'CENTER SUBJECT' },
+                        { x: 60, y: 12, width: 37, height: 76, label: 'RIGHT SUBJECT' }
+                    ];
+
+                    if (/finger|hand|gesture|frame/.test(combined)) {
+                        annotations.push(
+                            { x: 6, y: 30, width: 36, height: 22, label: 'LEFT HAND GESTURE' },
+                            { x: 57, y: 8, width: 38, height: 24, label: 'RIGHT HAND GESTURE' }
+                        );
+                    }
+                    return annotations;
+                }
+
+                return [
+                    { x: 12, y: 12, width: 76, height: 76, label: 'PRIMARY VISUAL SUBJECT' }
+                ];
+            }
+
+            function ensureRiskPointBlock(title, body, fallbackBody) {
+                const cleanTitle = (title || '').trim() || 'Unspecified Critical Concern';
+                const cleanBody = (body || '').trim() || fallbackBody;
+                return `Risk Point ${cleanTitle}\n${cleanBody}`;
+            }
+
+            function inferDynamicRiskTitle(pointKey, textSeed) {
+                const seed = (textSeed || '').toLowerCase();
+
+                if (/finger|hand|gesture|pointing|pose|tongue|expression|smile|gaze/.test(seed)) {
+                    return `${pointKey}: Gesture Signaling & Behavioral Optics`;
+                }
+                if (/three|group|male|men|all-male|composition|framing|center|left|right/.test(seed)) {
+                    return `${pointKey}: Group Composition & Inclusion Perception`;
+                }
+                if (/logo|text|brand|jacket|fashion|outfit|style|san francisco|embroider/.test(seed)) {
+                    return `${pointKey}: Branding Symbolism & Status Coding`;
+                }
+                if (/sky|outdoor|background|landscape|lighting|scene/.test(seed)) {
+                    return `${pointKey}: Context Framing & Narrative Overread`;
+                }
+
+                return `${pointKey}: Context-Sensitive Reputation Exposure`;
+            }
+
+            function normalizeToRequiredReport(analysis) {
+                const fallbackIntro = 'Based on cross-platform sociological censorship algorithms and marginalized community sensitivity models, this asset triggers the following critical PR vulnerabilities:';
+
+                const baselineRaw = stripSectionHeader(unescapeJsonLikeText(analysis?.baseline || ''), /^\s*(BASELINE\s*OBSERVATION\s*[:\-]?)+\s*/i);
+                const warningRaw = stripSectionHeader(unescapeJsonLikeText(analysis?.warning || ''), /^\s*(RISK\s*TRIAGE\s*[:\-]?)+\s*/i);
+
+                const baseline = baselineRaw || 'No baseline description returned.';
+
+                let riskBody = warningRaw || '';
+                if (/^\s*no warning description returned\.?\s*$/i.test(riskBody) || /^\s*no structured risk section detected/i.test(riskBody)) {
+                    riskBody = '';
+                }
+                let intro = fallbackIntro;
+                const introMatch = riskBody.match(/^(.*?critical PR vulnerabilities:\s*)/is);
+                if (introMatch) {
+                    intro = introMatch[1].replace(/\s+/g, ' ').trim();
+                    riskBody = riskBody.slice(introMatch[0].length).trim();
+                }
+
+                const points = { A: null, B: null, C: null };
+                const pointRegex = /Risk\s*Point\s*([ABC])\s*:\s*([^\n]+)\n?([\s\S]*?)(?=\n\s*Risk\s*Point\s*[ABC]\s*:|$)/gi;
+                let match;
+                while ((match = pointRegex.exec(riskBody)) !== null) {
+                    const key = match[1];
+                    const title = `${key}: ${match[2].trim()}`;
+                    const body = (match[3] || '').trim();
+                    points[key] = ensureRiskPointBlock(title, body, 'No detailed evidence provided.');
+                }
+
+                const baselineSentences = baseline
+                    .split(/(?<=[.!?])\s+/)
+                    .map(s => s.trim())
+                    .filter(Boolean);
+
+                const baselineSeedA = baselineSentences.slice(0, 2).join(' ') || baseline;
+                const baselineSeedB = baselineSentences.slice(1, 3).join(' ') || baseline;
+                const baselineSeedC = baselineSentences.slice(2, 4).join(' ') || baseline;
+
+                const dynamicFallbackA = `Observed visual cues suggest a potentially confrontational symbolic reading. Specifically, ${baselineSeedA} This can be interpreted as performative intimidation under highly sensitive public-facing PR contexts.`;
+                const dynamicFallbackB = `Group composition and staging may be read as representational exclusion. In this frame, ${baselineSeedB} This can trigger DEI-centered criticism around who is visually centered versus omitted.`;
+                const dynamicFallbackC = `Branding, styling, and coded aesthetics may trigger class-coded backlash. Notably, ${baselineSeedC} This can be interpreted as symbolic elitism or cultural extraction in polarized audience segments.`;
+
+                const dynamicTitleA = inferDynamicRiskTitle('A', `${baselineSeedA} ${riskBody}`);
+                const dynamicTitleB = inferDynamicRiskTitle('B', `${baselineSeedB} ${riskBody}`);
+                const dynamicTitleC = inferDynamicRiskTitle('C', `${baselineSeedC} ${riskBody}`);
+
+                if (!points.A || !points.B || !points.C) {
+                    const paras = riskBody
+                        .split(/\n\s*\n/)
+                        .map(p => p.trim())
+                        .filter(Boolean)
+                        .filter(p => !/^no warning description returned\.?$/i.test(p));
+                    if (!points.A) points.A = ensureRiskPointBlock(dynamicTitleA, paras[0], dynamicFallbackA);
+                    if (!points.B) points.B = ensureRiskPointBlock(dynamicTitleB, paras[1], dynamicFallbackB);
+                    if (!points.C) points.C = ensureRiskPointBlock(dynamicTitleC, paras[2], dynamicFallbackC);
+                }
+
+                const warning = `${intro}\n\n${points.A}\n\n${points.B}\n\n${points.C}`;
+
+                return {
+                    baseline,
+                    warning,
+                    annotations: Array.isArray(analysis?.annotations) ? analysis.annotations : []
+                };
+            }
+            
+            async function drawAnnotationsOnImage(annotations) {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = img.width;
+                        canvas.height = img.height;
+                        const ctx = canvas.getContext('2d');
+                        
+                        ctx.drawImage(img, 0, 0);
+                        
+                        annotations.forEach(ann => {
+                            const x = (ann.x / 100) * canvas.width;
+                            const y = (ann.y / 100) * canvas.height;
+                            const width = (ann.width / 100) * canvas.width;
+                            const height = (ann.height / 100) * canvas.height;
+                            
+                            ctx.strokeStyle = '#00ff00';
+                            ctx.lineWidth = 3;
+                            ctx.strokeRect(x, y, width, height);
+                            
+                            const labelText = ann.label;
+                            const font = 'bold 14px monospace';
+                            ctx.font = font;
+                            const textMetrics = ctx.measureText(labelText);
+                            const labelHeight = 20;
+                            const labelY = Math.max(y - labelHeight - 5, 0);
+                            
+                            ctx.fillStyle = '#00ff00';
+                            ctx.fillRect(x, labelY, textMetrics.width + 10, labelHeight);
+                            
+                            ctx.fillStyle = '#000000';
+                            ctx.font = font;
+                            ctx.fillText(labelText, x + 5, labelY + 16);
+                        });
+                        
+                        resolve(canvas.toDataURL('image/png'));
+                    };
+                    img.src = state.currentImage;
+                });
+            }
+            
+            async function analyzeDemoMode() {
+                await sleep(800);
+                
+                const analyses = [
+                    {
+                        baseline: "A person wearing casual clothing standing in an indoor workspace environment. White shirt visible, dark pants, natural lighting from windows.",
+                        warning: "WARNING: This image demonstrates performative casualness masking underlying privilege structures. The carefully composed 'candid' aesthetic functions as aspirational content designed to trigger status anxiety in precarious workers.",
+                        annotations: [
+                            { x: 20, y: 15, width: 30, height: 50, label: "PERFORMATIVE DRESS" },
+                            { x: 60, y: 40, width: 25, height: 30, label: "ASPIRATIONAL POSE" }
+                        ]
+                    }
+                ];
+                
+                const selectedAnalysis = analyses[Math.floor(Math.random() * analyses.length)];
+                return selectedAnalysis;
+            }
+            
+            async function analyzeWithGemini() {
+                if (!state.geminiApiKey && !ensureGeminiApiKey()) {
+                    throw new Error('Gemini API key not configured');
+                }
+
+                const now = Date.now();
+                if (now - state.lastRequestTime < 1200) {
+                    await sleep(1200 - (now - state.lastRequestTime));
+                }
+                state.lastRequestTime = Date.now();
+
+                const dataUrlMatch = state.currentImage.match(/^data:(.*?);base64,(.*)$/);
+                if (!dataUrlMatch) {
+                    throw new Error('Invalid image format');
+                }
+
+                const mimeType = dataUrlMatch[1] || 'image/jpeg';
+                const base64Data = dataUrlMatch[2];
+
+                                const prompt = `You are an EXTREMELY PARANOID crisis-communications taskforce simulating worst-case PR backlash.
+Your job is to over-interpret visual cues aggressively, but each claim MUST be grounded in concrete visible evidence from the uploaded image.
+
+Return ONLY valid JSON (no markdown) with this structure:
+{
+    "baseline": "4-7 sentences of neutral, objective visual facts only",
+    "warning": "A sectioned report that starts with 'Based on cross-platform sociological censorship algorithms and marginalized community sensitivity models, this asset triggers the following critical PR vulnerabilities:' then includes exactly 3 items named 'Risk Point A', 'Risk Point B', 'Risk Point C', each with a title phrase and 2-4 sentences. Every Risk Point must explicitly reference at least one concrete visual cue from the image (gesture, expression, clothing text/logo, object, composition, gaze, background, posture).",
+  "annotations": [
+        {"x": 0-100, "y": 0-100, "width": 0-100, "height": 0-100, "label": "RISK A/B/C short label"}
+  ]
+}
+
+Rules:
+- baseline must stay neutral and descriptive, no judgment words.
+- warning must be rhetorical, over-reading, and socio-political in tone, but image-grounded.
+- annotations should include 2-5 boxes tied to visual cues used in Risk A/B/C.
+- Do not reuse generic stock phrasing across A/B/C; each point must target different cues.
+- coordinates are percentages in [0,100]. If unsure, use an empty annotations array.`;
+
+                const modelCandidates = ['gemini-2.5-flash', 'gemini-1.5-flash'];
+                let response = null;
+                let lastErrorText = '';
+
+                for (const modelName of modelCandidates) {
+                    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(state.geminiApiKey)}`;
+                    response = await fetch(endpoint, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            contents: [
+                                {
+                                    parts: [
+                                        { text: prompt },
+                                        {
+                                            inlineData: {
+                                                mimeType: mimeType,
+                                                data: base64Data
+                                            }
+                                        }
+                                    ]
+                                }
+                            ],
+                            generationConfig: {
+                                temperature: 0.6,
+                                topP: 0.95,
+                                maxOutputTokens: 1600,
+                                responseMimeType: 'application/json'
+                            }
+                        })
+                    });
+
+                    if (response.ok) {
+                        break;
+                    }
+
+                    lastErrorText = await response.text();
+                    if (response.status !== 404) {
+                        throw new Error(`Gemini API error ${response.status}: ${lastErrorText}`);
+                    }
+                }
+
+                if (!response || !response.ok) {
+                    throw new Error(`Gemini API error: ${lastErrorText || 'All candidate models unavailable'}`);
+                }
+
+                const data = await response.json();
+                const modelText = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.promptFeedback?.blockReason || data?.error?.message || '';
+                if (!modelText) {
+                    throw new Error('Gemini returned empty result');
+                }
+
+                let analysis;
+                try {
+                    analysis = JSON.parse(modelText);
+                } catch {
+                    const cleanedText = modelText
+                        .replace(/```json/gi, '')
+                        .replace(/```/g, '')
+                        .replace(/[\u201C\u201D]/g, '"')
+                        .replace(/[\u2018\u2019]/g, "'")
+                        .trim();
+
+                    const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
+                    if (jsonMatch) {
+                        try {
+                            const normalizedJson = jsonMatch[0]
+                                .replace(/,\s*([}\]])/g, '$1')
+                                .replace(/\n\s*\n/g, '\n');
+                            analysis = JSON.parse(normalizedJson);
+                        } catch {
+                            analysis = null;
+                        }
+                    }
+
+                    if (!analysis) {
+                        const baselineExtracted = extractQuotedFieldValue(cleanedText, 'baseline');
+                        const warningExtracted = extractQuotedFieldValue(cleanedText, 'warning');
+                        const annMatch = cleanedText.match(/"annotations"\s*:\s*(\[[\s\S]*\])/i);
+
+                        if (baselineExtracted || warningExtracted) {
+                            let parsedAnnotations = [];
+                            if (annMatch) {
+                                try {
+                                    parsedAnnotations = JSON.parse(annMatch[1]);
+                                } catch {
+                                    parsedAnnotations = [];
+                                }
+                            }
+
+                            analysis = {
+                                baseline: baselineExtracted || '',
+                                warning: warningExtracted || '',
+                                annotations: Array.isArray(parsedAnnotations) ? parsedAnnotations : []
+                            };
+                        }
+                    }
+
+                    if (!analysis) {
+                        const triageStart = cleanedText.search(/risk triage/i);
+                        if (triageStart >= 0) {
+                            const baselinePart = cleanedText.slice(0, triageStart).trim();
+                            const triagePart = cleanedText.slice(triageStart).trim();
+                            analysis = {
+                                baseline: baselinePart || 'BASELINE OBSERVATION unavailable.',
+                                warning: triagePart || cleanedText,
+                                annotations: []
+                            };
+                        } else {
+                            analysis = {
+                                baseline: cleanedText,
+                                warning: 'No structured risk section detected in model output.',
+                                annotations: []
+                            };
+                        }
+                    }
+                }
+
+                if (!analysis.baseline) {
+                    analysis.baseline = 'No baseline description returned.';
+                }
+                if (!Array.isArray(analysis.annotations)) {
+                    analysis.annotations = [];
+                }
+
+                analysis.baseline = unescapeJsonLikeText(analysis.baseline);
+                analysis.warning = unescapeJsonLikeText(analysis.warning);
+
+                analysis = normalizeToRequiredReport(analysis);
+
+                if (analysis.annotations.length === 0) {
+                    analysis.annotations = buildFallbackAnnotations(analysis.baseline, analysis.warning);
+                }
+
+                return analysis;
+            }
+
+            async function sanitizeImageWithGemini(sourceImageDataUrl, baseline, warning) {
+                const dataUrlMatch = sourceImageDataUrl.match(/^data:(.*?);base64,(.*)$/);
+                if (!dataUrlMatch) {
+                    throw new Error('Invalid image format for sanitization');
+                }
+
+                const mimeType = dataUrlMatch[1] || 'image/jpeg';
+                const base64Data = dataUrlMatch[2];
+
+                const sanitizePrompt = `You are a visual safety retouch assistant.
+Task: edit this image to reduce ambiguous, risky, or easily misinterpreted cues based on the provided analysis.
+
+Hard constraints:
+- Keep all people as the same people (same identities, same faces, same body proportions).
+- Do NOT replace people, do NOT swap faces, do NOT change age/gender/ethnicity.
+- Keep composition and camera perspective mostly unchanged.
+- Only make subtle modifications to risky visual cues (gestures, symbols, text/logo emphasis, background details) to make intent feel safer.
+- Output an edited photorealistic image.
+
+Baseline observation:
+${baseline}
+
+Risk triage:
+${warning}`;
+
+                async function resolveImageEditModel() {
+                    if (state.cachedImageEditModel) {
+                        return state.cachedImageEditModel;
+                    }
+
+                    const preferred = [
+                        'gemini-2.0-flash-preview-image-generation',
+                        'gemini-2.0-flash-exp-image-generation',
+                        'imagen-3.0-generate-002'
+                    ];
+
+                    const listEndpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(state.geminiApiKey)}`;
+                    const listResponse = await fetch(listEndpoint);
+                    if (!listResponse.ok) {
+                        throw new Error('Unable to list Gemini models for this API key');
+                    }
+
+                    const listData = await listResponse.json();
+                    const models = Array.isArray(listData.models) ? listData.models : [];
+                    const availableNames = models
+                        .map(model => (model.name || '').replace(/^models\//, ''))
+                        .filter(Boolean);
+
+                    let selected = '';
+                    for (const name of preferred) {
+                        if (availableNames.includes(name)) {
+                            selected = name;
+                            break;
+                        }
+                    }
+
+                    if (!selected) {
+                        selected = availableNames.find(name => /image|imagen|generation/i.test(name)) || '';
+                    }
+
+                    if (!selected) {
+                        throw new Error('No Gemini image-generation model is available for this key/project');
+                    }
+
+                    state.cachedImageEditModel = selected;
+                    return selected;
+                }
+
+                const modelName = await resolveImageEditModel();
+                const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(state.geminiApiKey)}`;
+
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        contents: [
+                            {
+                                parts: [
+                                    { text: sanitizePrompt },
+                                    {
+                                        inlineData: {
+                                            mimeType,
+                                            data: base64Data
+                                        }
+                                    }
+                                ]
+                            }
+                        ],
+                        generationConfig: {
+                            responseModalities: ['TEXT', 'IMAGE'],
+                            temperature: 0.35
+                        }
+                    })
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`Gemini image edit failed (${modelName}): ${errorText}`);
+                }
+
+                const data = await response.json();
+                const parts = data?.candidates?.[0]?.content?.parts || [];
+                const imagePart = parts.find(part => part?.inlineData?.data || part?.inline_data?.data);
+
+                if (!imagePart) {
+                    const textPart = parts.find(part => part?.text)?.text || '';
+                    throw new Error(`Sanitization returned no image. ${textPart}`.trim());
+                }
+
+                const inline = imagePart.inlineData || imagePart.inline_data;
+                const outMime = inline?.mimeType || inline?.mime_type || 'image/png';
+                const outData = inline?.data;
+                if (!outData) {
+                    throw new Error('Sanitization image payload missing');
+                }
+
+                return `data:${outMime};base64,${outData}`;
+            }
+
+            async function runVisualSanitization() {
+                if (state.isProcessing) return;
+                if (!state.currentImage || !state.hasCompletedAnalysis) {
+                    alert('Please upload and analyze an image first.');
+                    return;
+                }
+
+                state.isProcessing = true;
+                if (visualSanitizeBtn) {
+                    visualSanitizeBtn.disabled = true;
+                    visualSanitizeBtn.classList.add('active');
+                }
+
+                if (statusBar) statusBar.classList.add('active');
+                if (statusText) statusText.textContent = 'VISUAL SANITIZATION...';
+
+                try {
+                    const sanitizedDataUrl = await sanitizeImageWithGemini(
+                        state.currentImage,
+                        state.latestBaseline,
+                        state.latestWarning
+                    );
+
+                    if (statusText) statusText.textContent = 'REPRINTING SANITIZED IMAGE...';
+                    await sleep(400);
+
+                    const leftContent = a4PaperLeft?.querySelector('.a4-content');
+                    if (leftContent) {
+                        leftContent.innerHTML = `<img src="${sanitizedDataUrl}" style="max-width: 100%; max-height: 100%; object-fit: contain;">`;
+                    }
+
+                    if (a4PaperLeft) {
+                        a4PaperLeft.classList.remove('printing');
+                        void a4PaperLeft.offsetWidth;
+                        a4PaperLeft.classList.add('printing');
+                    }
+
+                    if (statusText) statusText.textContent = 'SANITIZATION COMPLETE';
+                    await sleep(900);
+                } catch (error) {
+                    alert('Visual Sanitization failed: ' + error.message);
+                } finally {
+                    if (statusBar) statusBar.classList.remove('active');
+                    state.isProcessing = false;
+                    if (visualSanitizeBtn) {
+                        visualSanitizeBtn.disabled = false;
+                        visualSanitizeBtn.classList.remove('active');
+                    }
+                }
+            }
+            
+            async function processImage() {
+                if (state.isProcessing) return;
+                state.isProcessing = true;
+                
+                if (statusBar) statusBar.classList.add('active');
+                if (statusText) statusText.textContent = 'SCANNING IMAGE...';
+                
+                await sleep(800);
+                
+                if (scannerBed) scannerBed.classList.remove('scanning');
+                if (statusText) statusText.textContent = 'ANALYZING...';
+                
+                let baseline = '', warning = '', annotations = [];
+                try {
+                    const result = await analyzeWithGemini();
+                    baseline = result.baseline;
+                    warning = result.warning;
+                    annotations = result.annotations || [];
+                } catch (error) {
+                    console.error('Analysis error:', error);
+                    if (statusBar) statusBar.classList.remove('active');
+                    state.isProcessing = false;
+                    alert('Error: ' + error.message);
+                    return;
+                }
+                
+                // Draw annotations
+                let annotatedImageUrl = state.currentImage;
+                if (annotations && annotations.length > 0) {
+                    annotatedImageUrl = await drawAnnotationsOnImage(annotations);
+                }
+                
+                // Update left paper with annotated image
+                if (a4PaperLeft) {
+                    const leftContent = a4PaperLeft.querySelector('.a4-content');
+                    if (leftContent) {
+                        leftContent.innerHTML = `<img src="${annotatedImageUrl}" style="max-width: 100%; max-height: 100%; object-fit: contain;">`;
+                    }
+                }
+                
+                const displayBaseline = stripSectionHeader(
+                    baseline,
+                    /^\s*(BASELINE\s*OBSERVATION\s*[:\-]?)+\s*/i
+                );
+                const displayWarning = stripSectionHeader(
+                    warning,
+                    /^\s*(RISK\s*TRIAGE\s*[:\-]?)+\s*/i
+                );
+
+                let finalBaseline = displayBaseline;
+                let finalWarning = displayWarning;
+                if (!finalWarning || /^No structured risk section detected/i.test(finalWarning)) {
+                    const splitIndex = finalBaseline.search(/RISK\s*TRIAGE/i);
+                    if (splitIndex >= 0) {
+                        finalWarning = finalBaseline.slice(splitIndex).replace(/^\s*RISK\s*TRIAGE\s*/i, '').trim();
+                        finalBaseline = finalBaseline.slice(0, splitIndex).trim();
+                    }
+                }
+
+                // Update right paper with combined two-part report
+                if (baselineText) baselineText.textContent = 'SEE RIGHT PANEL REPORT';
+                if (riskText) {
+                    riskText.textContent = `BASELINE OBSERVATION\n${finalBaseline}\n\nRISK TRIAGE\n${finalWarning}`;
+                }
+
+                state.latestBaseline = finalBaseline;
+                state.latestWarning = finalWarning;
+                state.latestAnnotations = annotations;
+                state.hasCompletedAnalysis = true;
+                if (visualSanitizeBtn) {
+                    visualSanitizeBtn.disabled = false;
+                }
+                
+                if (statusText) statusText.textContent = 'PRINTING DOSSIER...';
+                await sleep(500);
+                
+                // Animate papers
+                if (a4PaperLeft) a4PaperLeft.classList.add('printing');
+                if (a4PaperRight) a4PaperRight.classList.add('printing');
+                
+                await sleep(2500);
+                if (statusBar) statusBar.classList.remove('active');
+                state.isProcessing = false;
+            }
+            
+            // API Key buttons (hidden)
+            if (confirmAPIKey) {
+                confirmAPIKey.addEventListener('click', function() {
+                    if (apiKeyModal) apiKeyModal.classList.remove('active');
+                });
+            }
+            
+            // API Key cancel button
+            if (cancelAPIKey) {
+                cancelAPIKey.addEventListener('click', function() {
+                    if (apiKeyModal) apiKeyModal.classList.remove('active');
+                });
+            }
+            
+            if (scannerBed) {
+                scannerBed.addEventListener('click', function() {
+                    if (fileInput) fileInput.click();
+                });
+            }
+            
+            if (fileInput) {
+                fileInput.addEventListener('change', function(e) {
+                    if (e.target.files.length > 0) {
+                        const file = e.target.files[0];
+                        if (file.type.startsWith('image/')) {
+                            const reader = new FileReader();
+                            reader.onload = function(event) {
+                                state.currentImage = event.target.result;
+                                state.hasCompletedAnalysis = false;
+                                state.latestAnnotations = [];
+                                if (visualSanitizeBtn) {
+                                    visualSanitizeBtn.disabled = true;
+                                    visualSanitizeBtn.classList.remove('active');
+                                }
+                                // Show image in scanner bed
+                                const imgElement = document.getElementById('scannerImage');
+                                const placeholder = document.getElementById('uploadPlaceholder');
+                                if (imgElement && placeholder) {
+                                    imgElement.src = event.target.result;
+                                    imgElement.style.display = 'block';
+                                    placeholder.style.display = 'none';
+                                    // Auto-process immediately
+                                    processImage();
+                                }
+                            };
+                            reader.readAsDataURL(file);
+                        }
+                    }
+                });
+            }
+
+            if (visualSanitizeBtn) {
+                visualSanitizeBtn.disabled = true;
+                visualSanitizeBtn.addEventListener('click', runVisualSanitization);
+            }
+            
+            // Initialize UI
+        });
+    </script>
 </head>
 <body>
+    <div class="mode-toggle">
+        <button class="mode-btn sanitize" id="visualSanitizeBtn">Visual Sanitization</button>
+    </div>
+
     <div class="container">
         <div class="workspace">
             <!-- Printer Machine -->
@@ -753,7 +1586,7 @@
                             <div class="a4-paper right" id="a4PaperRight">
                                 <div class="a4-content">
                                     <div class="risk-warning">
-                                        <div class="risk-warning-label">SOCIAL RISK WARNING</div>
+                                        <div class="risk-warning-label">ANALYSIS REPORT</div>
                                         <div class="risk-warning-text" id="riskText">
                                             Upload an image to begin analysis.
                                         </div>
@@ -794,437 +1627,5 @@
                 <div id="responseContent"></div>
             </div>
         </div>
-
-        <!-- Mode Toggle -->
-        <div class="mode-toggle">
-            <button class="mode-btn active" id="modeDemo">DEMO</button>
-            <button class="mode-btn" id="modeAPI">API</button>
-        </div>
-    </div>
-
-    <!-- API Key Modal -->
-    <div class="api-key-modal" id="apiKeyModal">
-        <div class="api-key-content">
-            <h2>Enter Claude API Key</h2>
-            <p>Using Claude Vision API for image analysis. Get your API key from <a href="https://console.anthropic.com" target="_blank">Anthropic Console</a></p>
-            <input type="password" id="apiKeyInput" class="api-key-input" placeholder="sk-ant-...">
-            <div class="api-key-buttons">
-                <button class="btn btn-secondary" id="cancelAPIKey">Cancel</button>
-                <button class="btn btn-primary" id="confirmAPIKey">Save & Use</button>
-            </div>
-        </div>
-    </div>
-
-    <script>
-        // ============ STATE MANAGEMENT ============
-        const state = {
-            mode: 'demo', // 'demo' or 'api'
-            apiKey: localStorage.getItem('claudeApiKey') || '',
-            isProcessing: false,
-            currentImage: null
-        };
-
-        // ============ DOM ELEMENTS ============
-        const scannerBed = document.getElementById('scannerBed');
-        const fileInput = document.getElementById('fileInput');
-        const a4PaperLeft = document.getElementById('a4PaperLeft');
-        const a4PaperRight = document.getElementById('a4PaperRight');
-        const baselineText = document.getElementById('baselineText');
-        const riskText = document.getElementById('riskText');
-        const statusBar = document.getElementById('statusBar');
-        const statusText = document.getElementById('statusText');
-        const responseContainer = document.getElementById('responseContainer');
-        const responseContent = document.getElementById('responseContent');
-        const closeResponse = document.getElementById('closeResponse');
-        const modeDemo = document.getElementById('modeDemo');
-        const modeAPI = document.getElementById('modeAPI');
-        const apiKeyModal = document.getElementById('apiKeyModal');
-        const apiKeyInput = document.getElementById('apiKeyInput');
-        const confirmAPIKey = document.getElementById('confirmAPIKey');
-        const cancelAPIKey = document.getElementById('cancelAPIKey');
-
-        // ============ MODE SWITCHING ============
-        modeDemo.addEventListener('click', () => {
-            state.mode = 'demo';
-            updateModeButtons();
-            apiKeyModal.classList.remove('active');
-        });
-
-        modeAPI.addEventListener('click', () => {
-            state.mode = 'api';
-            updateModeButtons();
-            if (!state.apiKey) {
-                apiKeyModal.classList.add('active');
-            }
-        });
-
-        confirmAPIKey.addEventListener('click', () => {
-            const key = apiKeyInput.value.trim();
-            if (key) {
-                state.apiKey = key;
-                localStorage.setItem('claudeApiKey', key);
-                apiKeyModal.classList.remove('active');
-            }
-        });
-
-        cancelAPIKey.addEventListener('click', () => {
-            state.mode = 'demo';
-            updateModeButtons();
-            apiKeyModal.classList.remove('active');
-        });
-
-        function updateModeButtons() {
-            modeDemo.classList.toggle('active', state.mode === 'demo');
-            modeAPI.classList.toggle('active', state.mode === 'api');
-        }
-
-        // ============ FILE UPLOAD HANDLING ============
-        scannerBed.addEventListener('click', () => {
-            fileInput.click();
-        });
-
-        scannerBed.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            scannerBed.classList.add('active');
-        });
-
-        scannerBed.addEventListener('dragleave', () => {
-            scannerBed.classList.remove('active');
-        });
-
-        scannerBed.addEventListener('drop', (e) => {
-            e.preventDefault();
-            scannerBed.classList.remove('active');
-            const files = e.dataTransfer.files;
-            if (files.length > 0) {
-                handleFile(files[0]);
-            }
-        });
-
-        fileInput.addEventListener('change', (e) => {
-            const files = e.target.files;
-            if (files.length > 0) {
-                handleFile(files[0]);
-            }
-        });
-
-        function handleFile(file) {
-            if (!file.type.startsWith('image/')) {
-                alert('Please upload an image file');
-                return;
-            }
-
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                state.currentImage = e.target.result;
-                
-                // Display image in scanner bed
-                const imgElement = document.getElementById('scannerImage');
-                const placeholder = document.getElementById('uploadPlaceholder');
-                imgElement.src = e.target.result;
-                imgElement.style.display = 'block';
-                placeholder.style.display = 'none';
-                
-                processImage();
-            };
-            reader.readAsDataURL(file);
-        }
-
-        // ============ IMAGE PROCESSING ============
-        async function processImage() {
-            if (state.isProcessing) {
-                console.log('Already processing, return');
-                return;
-            }
-            state.isProcessing = true;
-            console.log('Starting image process, mode:', state.mode);
-
-            // Show scanning state
-            scannerBed.classList.add('scanning');
-            playSound('scan');
-
-            // Show status
-            statusBar.classList.add('active');
-            statusText.textContent = 'SCANNING IMAGE...';
-
-            // Wait for scan animation
-            await sleep(800);
-
-            // Reset scanner bed
-            scannerBed.classList.remove('scanning');
-            statusText.textContent = 'ANALYZING...';
-
-            // Clear previous response
-            a4PaperLeft.classList.remove('printing');
-            a4PaperRight.classList.remove('printing');
-            responseContainer.classList.remove('active');
-            
-            // Clear paper content first
-            baselineText.textContent = '';
-            riskText.textContent = '';
-
-            // Get analysis
-            let baseline = '', warning = '';
-            try {
-                console.log('Calling analysis function...');
-                if (state.mode === 'demo') {
-                    const result = await analyzeDemoMode();
-                    baseline = result.baseline;
-                    warning = result.warning;
-                    console.log('Got demo result:', { baseline: baseline.substring(0, 30), warning: warning.substring(0, 30) });
-                } else {
-                    const result = await analyzeWithAPI();
-                    baseline = result.baseline;
-                    warning = result.warning;
-                    console.log('Got API result:', { baseline: baseline.substring(0, 30), warning: warning.substring(0, 30) });
-                }
-            } catch (error) {
-                console.error('Analysis error:', error);
-                statusBar.classList.remove('active');
-                state.isProcessing = false;
-                alert('Error: ' + error.message);
-                return;
-            }
-
-            // Update paper content
-            console.log('Setting text content...');
-            baselineText.textContent = baseline;
-            riskText.textContent = warning;
-            console.log('Text content set');
-
-            // Show loading complete
-            statusText.textContent = 'PRINTING DOSSIER...';
-            await sleep(500);
-
-            // Play printer sound and animate both papers
-            console.log('Playing printer sound and animating');
-            playSound('printer');
-            a4PaperLeft.classList.add('printing');
-            a4PaperRight.classList.add('printing');
-
-            // Hide status after print complete
-            await sleep(2500);
-            statusBar.classList.remove('active');
-            
-            // Reset scanner bed for next upload (temporarily disabled)
-            // const imgElement = document.getElementById('scannerImage');
-            // const placeholder = document.getElementById('uploadPlaceholder');
-            // imgElement.style.display = 'none';
-            // placeholder.style.display = 'flex';
-
-            state.isProcessing = false;
-            console.log('Process complete');
-        }
-
-        // ============ DEMO MODE ANALYSIS ============
-        async function analyzeDemoMode() {
-            // Simple delay to simulate processing
-            await sleep(800);
-
-            const analyses = [
-                {
-                    baseline: "A standard office desk setup featuring: One open laptop computer (silver/metallic finish), one disposable beverage cup with corporate branding (green and white color scheme), scattered loose papers and documents in disorganized arrangement. Ambient lighting appears natural and well-distributed.",
-                    warning: "CRITICAL ALERT: This imagery constitutes explicit visual signaling of class privilege and performative labor theater. The deliberately exposed luxury electronics combined with carefully curated 'casual disorder' represents aspirational aesthetics designed to trigger economic anxiety in precarious knowledge workers. The branded beverage—a global commodity symbol—functions as silent boasting."
-                },
-                {
-                    baseline: "Three individuals positioned side-by-side in an indoor dining environment. Subjects positioned at angles ranging from 0 to 90 degrees relative to camera lens. Left and center subjects display direct optical contact with camera. Right subject displays orbital deviation (eyes directed toward non-camera direction).",
-                    warning: "SEVERE: Uncomfortable power dynamics detected. Right subject's eye-deviation constitutes nonverbal dissent. This signals internal social friction and possible hierarchical abuse within the network. The synchronized smiling of other subjects versus this subject's disengagement suggests forced conformity culture."
-                },
-                {
-                    baseline: "Nocturnal outdoor setting. One feline organism (Felis catus), orange coloration, positioned vertically atop a green polycarbonate waste receptacle. Subject's cranial region inserted into receptacle opening, presumably foraging for nutritional matter.",
-                    warning: "URGENT: This image functions as poverty pornography. The photographer aestheticizes animal suffering for engagement metrics without providing material intervention. By sharing, you perpetuate a structure that values suffering as content over actual animal welfare."
-                }
-            ];
-
-            const selectedAnalysis = analyses[Math.floor(Math.random() * analyses.length)];
-            console.log('Demo mode returning:', selectedAnalysis);
-            return selectedAnalysis;
-        }
-
-        // ============ API MODE ANALYSIS ============
-        async function analyzeWithAPI() {
-            if (!state.apiKey) {
-                throw new Error('API key not configured');
-            }
-
-            // Build the system prompt
-            const systemPrompt = `You are a ruthless, hypersensitive internet image analyzer that specializes in finding hidden social transgressions and problematic implications in photographs.
-
-Your task is to analyze an uploaded image and generate TWO distinct text outputs:
-
-1. BASELINE OBSERVATION (objective, clinical description)
-   - Describe ONLY what is physically visible in the image
-   - Use technical, detached language
-   - Identify objects, people, clothing, lighting, environment
-   - Do NOT interpret or judge
-   - Keep it factual and brief
-
-2. SOCIAL RISK WARNING (extreme over-interpretation)
-   - Use extreme academic/critical language (Marxist theory, postcolonial critique, psychology, PC culture)
-   - Pick ONE major angle of attack from: class privilege, gender dynamics, microaggressions, environmental destruction, animal cruelty, neocolonialism, ableism, or cultural appropriation
-   - Find specific details in the image and weaponize them logically but absurdly
-   - Construct an elaborate "proof" of hidden transgression using real details from the photo
-   - Use theoretical jargon: "performative labor," "signaling," "structural oppression," "ontological violence," "cis-normative," "consumption spectacle," etc.
-   - The interpretation should be logically coherent but maximally hyperbolic
-   - Conclude with a recommendation like "DO NOT POST" or "CRITICAL ALERT"
-
-Return EXACTLY in this JSON format:
-{
-  "baseline": "...the objective description...",
-  "warning": "...the over-interpretation..."
-}`;
-
-            const userPrompt = `Analyze this image and provide both objective description and extreme over-interpretation as specified.`;
-
-            // Convert image to base64 (assuming it's already in data URL format)
-            const base64Image = state.currentImage.split(',')[1];
-            const mediaType = state.currentImage.includes('jpeg') ? 'image/jpeg' : 'image/png';
-
-            const response = await fetch('https://api.anthropic.com/v1/messages', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-api-key': state.apiKey,
-                    'anthropic-version': '2023-06-01'
-                },
-                body: JSON.stringify({
-                    model: 'claude-3-5-sonnet-20241022',
-                    max_tokens: 2000,
-                    system: systemPrompt,
-                    messages: [
-                        {
-                            role: 'user',
-                            content: [
-                                {
-                                    type: 'image',
-                                    source: {
-                                        type: 'base64',
-                                        media_type: mediaType,
-                                        data: base64Image
-                                    }
-                                },
-                                {
-                                    type: 'text',
-                                    text: userPrompt
-                                }
-                            ]
-                        }
-                    ]
-                })
-            });
-
-            if (!response.ok) {
-                const error = await response.json();
-                throw new Error(error.error?.message || 'API request failed');
-            }
-
-            const data = await response.json();
-            const content = data.content[0].text;
-
-            // Try to parse JSON response
-            try {
-                const jsonMatch = content.match(/\{[\s\S]*\}/);
-                if (jsonMatch) {
-                    const parsed = JSON.parse(jsonMatch[0]);
-                    return {
-                        baseline: parsed.baseline || content,
-                        warning: parsed.warning || ''
-                    };
-                }
-            } catch (e) {
-                // If JSON parsing fails, return raw text
-                return {
-                    baseline: content.substring(0, 500),
-                    warning: content.substring(500)
-                };
-            }
-
-            return {
-                baseline: content.substring(0, 500),
-                warning: content.substring(500)
-            };
-        }
-
-        // ============ AUDIO SYNTHESIS ============
-        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-
-        function playSound(soundType) {
-            if (soundType === 'scan') {
-                playScanSound();
-            } else if (soundType === 'printer') {
-                playPrinterSound();
-            }
-        }
-
-        function playScanSound() {
-            // High-pitched scanner sweep
-            const now = audioContext.currentTime;
-            const osc = audioContext.createOscillator();
-            const gain = audioContext.createGain();
-
-            osc.connect(gain);
-            gain.connect(audioContext.destination);
-
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(2000, now);
-            osc.frequency.exponentialRampToValueAtTime(4000, now + 0.3);
-
-            gain.gain.setValueAtTime(0.2, now);
-            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
-
-            osc.start(now);
-            osc.stop(now + 0.3);
-        }
-
-        function playPrinterSound() {
-            try {
-                // Motor hum + mechanical clunks
-                const now = audioContext.currentTime;
-
-                // Low motor hum
-                const hum = audioContext.createOscillator();
-                const humGain = audioContext.createGain();
-                hum.connect(humGain);
-                humGain.connect(audioContext.destination);
-                hum.type = 'square';
-                hum.frequency.setValueAtTime(80, now);
-                humGain.gain.setValueAtTime(0.1, now);
-                humGain.gain.exponentialRampToValueAtTime(0.05, now + 2);
-                hum.start(now);
-                hum.stop(now + 2);
-
-                // Mechanical clunks
-                for (let i = 0; i < 8; i++) {
-                    const clunkTime = now + 0.2 + (i * 0.3);
-                    const clunk = audioContext.createOscillator();
-                    const clunkGain = audioContext.createGain();
-                    clunk.connect(clunkGain);
-                    clunkGain.connect(audioContext.destination);
-                    clunk.type = 'square';
-                    clunk.frequency.setValueAtTime(150 - (i * 10), clunkTime);
-                    clunk.frequency.exponentialRampToValueAtTime(50, clunkTime + 0.1);
-                    clunkGain.gain.setValueAtTime(0.15, clunkTime);
-                    clunkGain.gain.exponentialRampToValueAtTime(0.01, clunkTime + 0.1);
-                    clunk.start(clunkTime);
-                    clunk.stop(clunkTime + 0.1);
-                }
-            } catch (e) {
-                console.log('Audio error (non-critical):', e.message);
-            }
-        }
-
-        // ============ RESPONSE DISPLAY ============
-        closeResponse.addEventListener('click', () => {
-            responseContainer.classList.remove('active');
-        });
-
-        // ============ UTILITY FUNCTIONS ============
-        function sleep(ms) {
-            return new Promise(resolve => setTimeout(resolve, ms));
-        }
-
-        // Initialize
-        updateModeButtons();
-    </script>
-</body>
+    </body>
 </html>
